@@ -1,5 +1,5 @@
 
-const MODEL_ID = "Llama-3.2-1B-Instruct-q4f16_1-MLC";
+const MODEL_ID = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
 
 let engine = null;
 let loading = false;
