@@ -176,10 +176,16 @@ function initSpeech() {
     if ($("systemStatus").textContent === "DİNLİYOR") setStatus("HAZIR");
   };
 }
+
 $("micButton").addEventListener("click", () => {
   if (!recognition) return;
-  try { recognition.start(); } catch { showToast("Ses tanıma zaten çalışıyor."); }
-  
+  try {
+    recognition.start();
+  } catch {
+    showToast("Ses tanıma zaten çalışıyor.");
+  }
+});
+
 async function checkAIHardware() {
   if (!navigator.gpu) {
     setStatus("GPU DESTEKLENMİYOR", "YEREL AI TESTİ BAŞARISIZ");
@@ -197,17 +203,17 @@ async function checkAIHardware() {
     }
 
     setStatus("GPU HAZIR", "YEREL AI İÇİN DONANIM UYGUN");
-    showToast("WebGPU desteği bulundu. Model testine geçebiliriz.");
+    showToast("WebGPU desteği bulundu.");
   } catch (error) {
     setStatus("GPU HATASI", "DONANIM TESTİ BAŞARISIZ");
-    showToast("GPU başlatılamadı. Tarayıcı desteğini kontrol et.");
+    showToast("GPU başlatılamadı.");
   }
 }
 
 checkAIHardware();
 
-});
 renderMemories();
+
 initSpeech();
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
   window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
