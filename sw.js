@@ -1,10 +1,11 @@
-const CACHE = "jarvis-mobile-v3";
+const CACHE = "jarvis-mobile-v4";
 
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./ai-core.js",
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png"
