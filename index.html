@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07111f">
+  <meta name="description" content="JARVIS Mobile kişisel yapay zekâ asistanı">
+  <title>JARVIS Mobile</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand-mark">J</div>
+      <div>
+        <div class="brand-name">J.A.R.V.I.S</div>
+        <div class="brand-sub">PERSONAL ASSISTANT · MOBILE</div>
+      </div>
+      <div class="status-pill"><span class="status-dot"></span><span id="systemStatus">HAZIR</span></div>
+    </header>
+
+    <section class="core-section">
+      <div class="core-orbit orbit-one"></div>
+      <div class="core-orbit orbit-two"></div>
+      <button class="core-button" id="micButton" aria-label="Sesli komut başlat">
+        <span class="core-symbol">✧</span>
+        <span class="core-label" id="coreLabel">JARVIS</span>
+      </button>
+      <div class="core-caption" id="coreCaption">SİSTEM BEKLEMEDE</div>
+    </section>
+
+    <section class="quick-actions" aria-label="Hızlı komutlar">
+      <button class="quick-action" data-command="Saat kaç?"><span>◷</span><small>Saat</small></button>
+      <button class="quick-action" data-command="Bugünün tarihi ne?"><span>▦</span><small>Tarih</small></button>
+      <button class="quick-action" data-command="Yardım"><span>⌘</span><small>Yardım</small></button>
+    </section>
+
+    <section class="chat-panel">
+      <div class="section-heading">
+        <div><span class="eyebrow">İLETİŞİM</span><h1>Asistan</h1></div>
+        <button class="text-button" id="clearChat">Temizle</button>
+      </div>
+      <div id="chatLog" class="chat-log" aria-live="polite">
+        <article class="message assistant">
+          <div class="message-role">JARVIS <span>• şimdi</span></div>
+          <p>Merhaba. Sistem temel modda hazır. Bana yazabilir veya mikrofon düğmesini kullanabilirsin.</p>
+        </article>
+      </div>
+      <form id="composer" class="composer">
+        <input id="messageInput" type="text" maxlength="1000" autocomplete="off" placeholder="Bir komut yaz..." aria-label="Mesaj">
+        <button class="send-button" type="submit" aria-label="Gönder">➤</button>
+      </form>
+      <div class="voice-row">
+        <button id="voiceToggle" class="secondary-button">Sesli yanıt: Açık</button>
+        <span id="voiceSupport" class="support-note">Ses desteği kontrol ediliyor</span>
+      </div>
+    </section>
+
+    <section class="memory-panel">
+      <div class="section-heading">
+        <div><span class="eyebrow">KİŞİSEL VERİLER</span><h2>Hafıza</h2></div>
+        <span class="memory-count" id="memoryCount">0 kayıt</span>
+      </div>
+      <form id="memoryForm" class="memory-form">
+        <input id="memoryInput" type="text" maxlength="300" placeholder="JARVIS'in hatırlamasını istediğin not...">
+        <button type="submit" class="secondary-button">Kaydet</button>
+      </form>
+      <div id="memoryList" class="memory-list"><p class="empty-note">Henüz kayıtlı not yok.</p></div>
+      <p class="privacy-note">Hafıza bu tarayıcının yerel depolamasında tutulur. Tarayıcı verilerini silersen kayıtlar kaybolabilir.</p>
+    </section>
+
+    <footer>JARVIS MOBILE <span>VERSION 0.1.0</span></footer>
+  </main>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="./app.js" defer></script>
+</body>
+</html>
