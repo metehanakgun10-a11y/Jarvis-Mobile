@@ -179,6 +179,33 @@ function initSpeech() {
 $("micButton").addEventListener("click", () => {
   if (!recognition) return;
   try { recognition.start(); } catch { showToast("Ses tanıma zaten çalışıyor."); }
+  
+async function checkAIHardware() {
+  if (!navigator.gpu) {
+    setStatus("GPU DESTEKLENMİYOR", "YEREL AI TESTİ BAŞARISIZ");
+    showToast("Tarayıcı WebGPU desteği sunmuyor.");
+    return;
+  }
+
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+
+    if (!adapter) {
+      setStatus("GPU BULUNAMADI", "DONANIM TESTİ BAŞARISIZ");
+      showToast("WebGPU adaptörü bulunamadı.");
+      return;
+    }
+
+    setStatus("GPU HAZIR", "YEREL AI İÇİN DONANIM UYGUN");
+    showToast("WebGPU desteği bulundu. Model testine geçebiliriz.");
+  } catch (error) {
+    setStatus("GPU HATASI", "DONANIM TESTİ BAŞARISIZ");
+    showToast("GPU başlatılamadı. Tarayıcı desteğini kontrol et.");
+  }
+}
+
+checkAIHardware();
+
 });
 renderMemories();
 initSpeech();
