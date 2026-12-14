@@ -101,20 +101,46 @@ function localReply(raw) {
   if (lower.includes("hafızamı temizle")) {
     return "Güvenlik için tüm hafızayı otomatik silmiyorum. Kayıtları Hafıza bölümünden tek tek silebilirsin.";
   }
-  return "Bu isteği anladığımı doğrulayacak bir yapay zekâ modeli henüz bağlı değil. Şimdilik saat, tarih ve hafıza komutlarını kullanabilirsin. Genel sohbet için sonraki sürümde yerel/bulut AI bağlantısı ekleyeceğiz.";
+  return null;
 }
-function handleMessage(message) {
+
+async function handleMessage(message) {
   const text = message.trim();
   if (!text) return;
+
   addMessage(text, "user");
-  setStatus("İŞLENİYOR", "KOMUT ANALİZ EDİLİYOR");
-  const reply = localReply(text);
-  window.setTimeout(() => {
+  setStatus("İŞLENİYOR", "İSTEK ANALİZ EDİLİYOR");
+
+  try {
+    const local = localReply(text);
+    let reply;
+
+    if (local !== null) {
+      reply = local;
+    } else if (window.JarvisAI?.isReady()) {
+      reply = await window.JarvisAI.generateReply(text);
+    } else {
+      reply = "Önce Yerel AI modelini yüklemelisin.";
+    }
+
     addMessage(reply, "assistant");
     speak(reply);
-    setStatus("HAZIR", "SİSTEM BEKLEMEDE");
-  }, 180);
+
+    setStatus(
+      window.JarvisAI?.isReady() ? "AI HAZIR" : "HAZIR",
+      window.JarvisAI?.isReady()
+        ? "YEREL YAPAY ZEKÂ AKTİF"
+        : "SİSTEM BEKLEMEDE"
+    );
+
+  } catch (error) {
+    const message = "AI hatası: " + (error.message || "Bilinmeyen hata");
+    addMessage(message, "assistant");
+    showToast(message);
+    setStatus("HATA", "AI İŞLEMİ TAMAMLANAMADI");
+  }
 }
+
 $("composer").addEventListener("submit", (event) => {
   event.preventDefault();
   const input = $("messageInput");
@@ -213,6 +239,43 @@ async function checkAIHardware() {
 checkAIHardware();
 
 renderMemories();
+
+$("loadAIButton").addEventListener("click", async () => {
+  const button = $("loadAIButton");
+  const progress = $("loadAIProgress");
+
+  if (!window.JarvisAI) {
+    progress.textContent = "AI çekirdeği bulunamadı.";
+    return;
+  }
+
+  if (window.JarvisAI.isReady()) {
+    progress.textContent = "AI zaten hazır.";
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = "Model yükleniyor...";
+
+  setStatus("YÜKLENİYOR", "YEREL AI BAŞLATILIYOR");
+
+  try {
+    await window.JarvisAI.loadModel(message => {
+      progress.textContent = message;
+    });
+
+    button.textContent = "AI MODELİ HAZIR";
+    progress.textContent = "Yapay zekâ kullanıma hazır.";
+    setStatus("AI HAZIR", "YEREL YAPAY ZEKÂ AKTİF");
+    showToast("JARVIS AI hazır.");
+
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = "Modeli tekrar yükle";
+    progress.textContent = "Hata: " + error.message;
+    setStatus("AI HATASI", "MODEL YÜKLENEMEDİ");
+  }
+});
 
 initSpeech();
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
