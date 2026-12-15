@@ -236,8 +236,6 @@ async function checkAIHardware() {
   }
 }
 
-checkAIHardware();
-
 renderMemories();
 
 $("loadAIButton").addEventListener("click", async () => {
