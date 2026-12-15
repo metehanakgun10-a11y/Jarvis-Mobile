@@ -1,5 +1,5 @@
 
-import { pipeline, env, TextStreamer } from
+import { pipeline, env } from
   "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4";
 
 env.useBrowserCache = true;
@@ -11,12 +11,10 @@ const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct";
 const SYSTEM_PROMPT = `
 Sen JARVIS adlı Türkçe kişisel yapay zekâ asistanısın.
 Doğal, akıcı ve anlaşılır Türkçe kullan.
-Kullanıcıya sen diye hitap et.
 Sorulara doğrudan cevap ver.
 Gereksiz tekrar yapma.
 Bilmediğin bilgileri uydurma.
 Mantıklı, analitik ve eleştirel ol.
-Kullanıcının her fikrini otomatik onaylama.
 Önceki konuşmaları dikkate al.
 `;
 
@@ -24,6 +22,18 @@ let generator = null;
 let loading = false;
 let generating = false;
 let history = [];
+
+function getAnswer(result) {
+  const output = result?.[0]?.generated_text;
+
+  if (typeof output === "string") return output;
+
+  if (Array.isArray(output)) {
+    return output.at(-1)?.content || "";
+  }
+
+  return "";
+}
 
 self.onmessage = async (event) => {
   const { id, type, message } = event.data;
@@ -35,7 +45,9 @@ self.onmessage = async (event) => {
         return;
       }
 
-      if (loading) throw new Error("Model zaten yükleniyor.");
+      if (loading) {
+        throw new Error("Model zaten yükleniyor.");
+      }
 
       loading = true;
 
@@ -43,20 +55,21 @@ self.onmessage = async (event) => {
         self.postMessage({
           id,
           type: "progress",
-          message: "Model hazırlanıyor..."
+          message: "CPU/WASM modeli hazırlanıyor..."
         });
 
-        generator = await pipeline(
+        const candidate = await pipeline(
           "text-generation",
           MODEL_ID,
           {
+            device: "wasm",
             dtype: "q4",
             progress_callback: (p) => {
               self.postMessage({
                 id,
                 type: "progress",
                 message: p.file
-                  ? `${p.file} yükleniyor: %${Math.round(p.progress || 0)}`
+                  ? `${p.file}: %${Math.round(p.progress || 0)}`
                   : "Model dosyaları hazırlanıyor..."
               });
             }
@@ -69,7 +82,7 @@ self.onmessage = async (event) => {
           message: "Model test ediliyor..."
         });
 
-        const test = await generator(
+        const test = await candidate(
           [
             { role: "system", content: SYSTEM_PROMPT },
             { role: "user", content: "Sadece MERHABA yaz." }
@@ -80,9 +93,12 @@ self.onmessage = async (event) => {
           }
         );
 
-        if (!test?.[0]?.generated_text) {
+        if (!getAnswer(test).trim()) {
           throw new Error("Model test cevabı üretemedi.");
         }
+
+        generator = candidate;
+        history = [];
 
         self.postMessage({ id, type: "loaded" });
 
@@ -97,7 +113,9 @@ self.onmessage = async (event) => {
     }
 
     if (type === "generate") {
-      if (!generator) throw new Error("Önce modeli yükle.");
+      if (!generator) {
+        throw new Error("Önce modeli yükle.");
+      }
 
       if (generating) {
         throw new Error("Önceki işlem devam ediyor.");
@@ -112,31 +130,15 @@ self.onmessage = async (event) => {
           { role: "user", content: message }
         ];
 
-        const streamer = new TextStreamer(generator.tokenizer, {
-          skip_prompt: true,
-          skip_special_tokens: true,
-          callback_function: (token) => {
-            self.postMessage({
-              id,
-              type: "token",
-              token
-            });
-          }
-        });
-
         const result = await generator(messages, {
           max_new_tokens: 128,
-          do_sample: false,
-          streamer
+          do_sample: false
         });
 
-        const output = result?.[0]?.generated_text;
-        const answer = Array.isArray(output)
-          ? output.at(-1)?.content || ""
-          : output || "";
+        const answer = getAnswer(result).trim();
 
-        if (!answer.trim()) {
-          throw new Error("Model boş cevap üretti.");
+        if (!answer) {
+          throw new Error("Model boş cevap verdi.");
         }
 
         history.push(
