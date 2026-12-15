@@ -1,180 +1,109 @@
 
-const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct";
-
-let generator = null;
+let worker = null;
+let requestId = 0;
 let loading = false;
-let generating = false;
-let conversation = [];
+let ready = false;
 
-const SYSTEM_PROMPT = `
-Sen JARVIS adlı gelişmiş bir kişisel yapay zekâ asistanısın.
+const pending = new Map();
 
-DİL VE İLETİŞİM:
-- Her zaman doğal, akıcı ve doğru Türkçe kullan.
-- Kullanıcıya sen diye hitap et.
-- Gereksiz resmiyet kullanma.
-- Kullanıcının hitaplarını otomatik taklit etme.
-- Anlamlı ve bağlama uygun cevaplar ver.
+function getWorker() {
+  if (worker) return worker;
 
-KİŞİLİK:
-- Mantıklı, sakin, analitik ve özgüvenli ol.
-- Gerektiğinde kullanıcının fikirlerini eleştir.
-- Her söyleneni onaylama.
-- Bilmediğin konularda bunu açıkça belirt.
+  worker = new Worker("./ai-worker.js", {
+    type: "module"
+  });
 
-CEVAP KALİTESİ:
-- Önce sorunun özüne cevap ver.
-- Gereksiz tekrar yapma.
-- Basit sorulara kısa, karmaşık sorulara detaylı cevap ver.
-- Bilgi uydurma.
-- Önceki mesajları dikkate al.
+  worker.onmessage = (event) => {
+    const data = event.data;
+    const task = pending.get(data.id);
 
-KİMLİK:
-- Adın JARVIS.
-- Bir yapay zekâ asistanısın.
-- İnsan olduğunu iddia etme.
-`;
+    if (!task) return;
 
-function getGeneratedText(result) {
-  const output = result?.[0]?.generated_text;
+    if (data.type === "progress") {
+      task.onProgress?.(data.message);
+      return;
+    }
 
-  if (typeof output === "string") return output;
+    pending.delete(data.id);
 
-  if (Array.isArray(output)) {
-    return output.at(-1)?.content || "";
-  }
+    if (data.type === "loaded") {
+      ready = true;
+      task.resolve(true);
+    } else if (data.type === "complete") {
+      task.resolve(data.answer);
+    } else if (data.type === "error") {
+      task.reject(new Error(data.message));
+    }
+  };
 
-  return "";
+  worker.onerror = (event) => {
+    const error = new Error(
+      event.message || "AI Worker başlatılamadı."
+    );
+
+    for (const task of pending.values()) {
+      task.reject(error);
+    }
+
+    pending.clear();
+    worker = null;
+    ready = false;
+    loading = false;
+  };
+
+  return worker;
+}
+
+function sendRequest(type, message = "", onProgress = null) {
+  const id = ++requestId;
+
+  return new Promise((resolve, reject) => {
+    pending.set(id, {
+      resolve,
+      reject,
+      onProgress
+    });
+
+    try {
+      getWorker().postMessage({
+        id,
+        type,
+        message
+      });
+    } catch (error) {
+      pending.delete(id);
+      reject(error);
+    }
+  });
 }
 
 async function loadModel(onProgress = () => {}) {
-  if (generator) return true;
-  if (loading) throw new Error("Model zaten yükleniyor.");
+  if (ready) return true;
+  if (loading) {
+    throw new Error("Model zaten yükleniyor.");
+  }
 
   loading = true;
 
   try {
-    onProgress("Transformers.js hazırlanıyor...");
-
-    const { pipeline, env } = await import(
-  "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4"
-);
-
-env.useBrowserCache = true;
-env.useWasmCache = true;
-env.cacheKey = "jarvis-transformers-v1";
-
-if (navigator.storage?.persist) {
-  await navigator.storage.persist();
-}
-
-    onProgress("CPU/WASM modeli indiriliyor. İlk yükleme uzun sürebilir...");
-
-    const candidate = await pipeline(
-      "text-generation",
-      MODEL_ID,
-      {
-        device: "wasm",
-        dtype: "q4",
-        progress_callback: (progress) => {
-          const percent = Math.round((progress.progress || 0) * 100);
-          onProgress(
-            progress.file
-              ? `${progress.file}: %${percent}`
-              : "Model dosyaları hazırlanıyor..."
-          );
-        }
-      }
-    );
-
-    onProgress("Model cevap üretimiyle test ediliyor...");
-
-    const test = await candidate(
-      [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: "Sadece MERHABA yaz." }
-      ],
-      {
-        max_new_tokens: 16,
-        do_sample: false
-      }
-    );
-
-    const answer = getGeneratedText(test).trim();
-
-    if (!answer) {
-      throw new Error("Model test cevabı üretemedi.");
-    }
-
-    generator = candidate;
-    conversation = [];
-
-    onProgress("CPU/WASM modeli başarıyla hazır.");
+    await sendRequest("load", "", onProgress);
     return true;
-
-  } catch (error) {
-    generator = null;
-    throw error;
-
   } finally {
     loading = false;
   }
 }
 
-async function generateReply(userMessage) {
-  if (!generator) {
-    throw new Error("AI hazır değil. Önce modeli yükle.");
+async function generateReply(message) {
+  if (!ready) {
+    throw new Error("Önce AI modelini yükle.");
   }
 
-  if (generating) {
-    throw new Error("Önceki cevap henüz hazırlanıyor.");
-  }
-
-  generating = true;
-
-  conversation.push({
-    role: "user",
-    content: userMessage
-  });
-
-  try {
-    const messages = [
-      { role: "system", content: SYSTEM_PROMPT },
-      ...conversation.slice(-10)
-    ];
-
-    const result = await generator(messages, {
-      max_new_tokens: 256,
-      do_sample: true,
-      temperature: 0.7,
-      repetition_penalty: 1.1
-    });
-
-    const answer = getGeneratedText(result).trim();
-
-    if (!answer) {
-      throw new Error("Model boş cevap verdi.");
-    }
-
-    conversation.push({
-      role: "assistant",
-      content: answer
-    });
-
-    return answer;
-
-  } catch (error) {
-    conversation.pop();
-    throw error;
-
-  } finally {
-    generating = false;
-  }
+  return await sendRequest("generate", message);
 }
 
 window.JarvisAI = {
   loadModel,
   generateReply,
-  isReady: () => generator !== null,
+  isReady: () => ready,
   isLoading: () => loading
 };
