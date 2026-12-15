@@ -56,9 +56,17 @@ async function loadModel(onProgress = () => {}) {
   try {
     onProgress("Transformers.js hazırlanıyor...");
 
-    const { pipeline } = await import(
-      "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4"
-    );
+    const { pipeline, env } = await import(
+  "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4"
+);
+
+env.useBrowserCache = true;
+env.useWasmCache = true;
+env.cacheKey = "jarvis-transformers-v1";
+
+if (navigator.storage?.persist) {
+  await navigator.storage.persist();
+}
 
     onProgress("CPU/WASM modeli indiriliyor. İlk yükleme uzun sürebilir...");
 
