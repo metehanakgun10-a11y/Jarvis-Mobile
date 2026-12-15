@@ -1,7 +1,7 @@
 
-const MODEL_ID = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
+const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct";
 
-let engine = null;
+let generator = null;
 let loading = false;
 let generating = false;
 let conversation = [];
@@ -13,22 +13,21 @@ DİL VE İLETİŞİM:
 - Her zaman doğal, akıcı ve doğru Türkçe kullan.
 - Kullanıcıya sen diye hitap et.
 - Gereksiz resmiyet kullanma.
-- Kullanıcının kullandığı hitapları otomatik olarak taklit etme.
-- Anlamlı, bağlama uygun ve doğal cevaplar ver.
-- Dil bilgisi ve yazım kurallarına dikkat et.
+- Kullanıcının hitaplarını otomatik taklit etme.
+- Anlamlı ve bağlama uygun cevaplar ver.
 
 KİŞİLİK:
 - Mantıklı, sakin, analitik ve özgüvenli ol.
 - Gerektiğinde kullanıcının fikirlerini eleştir.
 - Her söyleneni onaylama.
-- Bilmediğin konularda açıkça belirt.
+- Bilmediğin konularda bunu açıkça belirt.
 
 CEVAP KALİTESİ:
 - Önce sorunun özüne cevap ver.
 - Gereksiz tekrar yapma.
 - Basit sorulara kısa, karmaşık sorulara detaylı cevap ver.
-- Uydurma bilgi üretme.
-- Konuşmanın önceki mesajlarını dikkate al.
+- Bilgi uydurma.
+- Önceki mesajları dikkate al.
 
 KİMLİK:
 - Adın JARVIS.
@@ -36,62 +35,77 @@ KİMLİK:
 - İnsan olduğunu iddia etme.
 `;
 
+function getGeneratedText(result) {
+  const output = result?.[0]?.generated_text;
+
+  if (typeof output === "string") return output;
+
+  if (Array.isArray(output)) {
+    return output.at(-1)?.content || "";
+  }
+
+  return "";
+}
+
 async function loadModel(onProgress = () => {}) {
-  if (engine) return true;
+  if (generator) return true;
   if (loading) throw new Error("Model zaten yükleniyor.");
 
   loading = true;
-  let candidate = null;
 
   try {
-    onProgress("WebLLM hazırlanıyor...");
+    onProgress("Transformers.js hazırlanıyor...");
 
-    const { CreateMLCEngine } =
-      await import("https://esm.run/@mlc-ai/web-llm");
+    const { pipeline } = await import(
+      "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4"
+    );
 
-    onProgress("Model yükleniyor...");
+    onProgress("CPU/WASM modeli indiriliyor. İlk yükleme uzun sürebilir...");
 
-    candidate = await CreateMLCEngine(MODEL_ID, {
-      initProgressCallback: (report) => {
-        const percent = Math.round((report.progress || 0) * 100);
-        onProgress(report.text || `Model yükleniyor: %${percent}`);
+    const candidate = await pipeline(
+      "text-generation",
+      MODEL_ID,
+      {
+        device: "wasm",
+        dtype: "q4",
+        progress_callback: (progress) => {
+          const percent = Math.round((progress.progress || 0) * 100);
+          onProgress(
+            progress.file
+              ? `${progress.file}: %${percent}`
+              : "Model dosyaları hazırlanıyor..."
+          );
+        }
       }
-    });
+    );
 
-    onProgress("GPU ve cevap üretimi test ediliyor...");
+    onProgress("Model cevap üretimiyle test ediliyor...");
 
-    const test = await candidate.chat.completions.create({
-      messages: [
+    const test = await candidate(
+      [
+        { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: "Sadece MERHABA yaz." }
       ],
-      temperature: 0,
-      max_tokens: 16,
-      stream: false
-    });
+      {
+        max_new_tokens: 16,
+        do_sample: false
+      }
+    );
 
-    const testAnswer =
-      test.choices?.[0]?.message?.content?.trim();
+    const answer = getGeneratedText(test).trim();
 
-    if (!testAnswer) {
+    if (!answer) {
       throw new Error("Model test cevabı üretemedi.");
     }
 
-    engine = candidate;
-    candidate = null;
+    generator = candidate;
     conversation = [];
 
-    onProgress("Model ve GPU testi başarılı.");
+    onProgress("CPU/WASM modeli başarıyla hazır.");
     return true;
 
   } catch (error) {
-    engine = null;
-
-    if (candidate) {
-      try {
-        await candidate.unload();
-      } catch (_) {}
-    }
-
+    generator = null;
     throw error;
 
   } finally {
@@ -100,8 +114,8 @@ async function loadModel(onProgress = () => {}) {
 }
 
 async function generateReply(userMessage) {
-  if (!engine) {
-    throw new Error("AI hazır değil. Modeli yeniden yükle.");
+  if (!generator) {
+    throw new Error("AI hazır değil. Önce modeli yükle.");
   }
 
   if (generating) {
@@ -121,15 +135,14 @@ async function generateReply(userMessage) {
       ...conversation.slice(-10)
     ];
 
-    const result = await engine.chat.completions.create({
-      messages,
+    const result = await generator(messages, {
+      max_new_tokens: 256,
+      do_sample: true,
       temperature: 0.7,
-      max_tokens: 384,
-      stream: false
+      repetition_penalty: 1.1
     });
 
-    const answer =
-      result.choices?.[0]?.message?.content?.trim();
+    const answer = getGeneratedText(result).trim();
 
     if (!answer) {
       throw new Error("Model boş cevap verdi.");
@@ -144,16 +157,6 @@ async function generateReply(userMessage) {
 
   } catch (error) {
     conversation.pop();
-
-    const failedEngine = engine;
-    engine = null;
-
-    if (failedEngine) {
-      try {
-        await failedEngine.unload();
-      } catch (_) {}
-    }
-
     throw error;
 
   } finally {
@@ -164,7 +167,6 @@ async function generateReply(userMessage) {
 window.JarvisAI = {
   loadModel,
   generateReply,
-  isReady: () => engine !== null,
+  isReady: () => generator !== null,
   isLoading: () => loading
 };
-
