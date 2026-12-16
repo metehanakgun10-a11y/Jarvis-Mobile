@@ -4,6 +4,7 @@ let requestId = 0;
 let loading = false;
 let ready = false;
 let generating = false;
+let engine = "none";
 
 const pending = new Map();
 
@@ -29,9 +30,12 @@ function getWorker() {
 
     if (data.type === "loaded") {
       ready = true;
+      engine = data.engine || "unknown";
       task.resolve(true);
+
     } else if (data.type === "complete") {
       task.resolve(data.answer);
+
     } else if (data.type === "error") {
       task.reject(new Error(data.message));
     }
@@ -51,6 +55,7 @@ function getWorker() {
     ready = false;
     loading = false;
     generating = false;
+    engine = "none";
   };
 
   return worker;
@@ -91,6 +96,7 @@ async function loadModel(onProgress = () => {}) {
   try {
     await sendRequest("load", {}, onProgress);
     return true;
+
   } finally {
     loading = false;
   }
@@ -112,6 +118,7 @@ async function generateReply(message, memories = []) {
       message,
       memories
     });
+
   } finally {
     generating = false;
   }
@@ -127,7 +134,9 @@ window.JarvisAI = {
   loadModel,
   generateReply,
   resetConversation,
+
   isReady: () => ready,
   isLoading: () => loading,
-  isGenerating: () => generating
+  isGenerating: () => generating,
+  getEngine: () => engine
 };
