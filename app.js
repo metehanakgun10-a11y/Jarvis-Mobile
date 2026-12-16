@@ -8,8 +8,16 @@ let recognition = null;
 let toastTimer = null;
 let messageBusy = false;
 
+function createId() {
+  return globalThis.crypto?.randomUUID
+    ? globalThis.crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 function showToast(message) {
   const el = $("toast");
+  if (!el) return;
+
   el.textContent = message;
   el.classList.add("show");
 
@@ -23,6 +31,24 @@ function showToast(message) {
 function setStatus(status, caption = "SİSTEM HAZIR") {
   $("systemStatus").textContent = status;
   $("coreCaption").textContent = caption;
+}
+
+function getEngineLabel() {
+  const engine = window.JarvisAI?.getEngine?.();
+
+  if (engine === "WebGPU") return "GPU (WebGPU)";
+  if (engine === "WASM") return "CPU (WASM)";
+
+  return "Motor belirlenmedi";
+}
+
+function updateEngineDisplay() {
+  const label = getEngineLabel();
+
+  $("loadAIProgress").textContent =
+    `AI hazır · Kullanılan motor: ${label}`;
+
+  setStatus("AI HAZIR", `YEREL AI AKTİF · ${label}`);
 }
 
 function addMessage(text, role = "assistant") {
@@ -150,7 +176,7 @@ function localReply(raw) {
     const text = msg.slice(msg.indexOf(":") + 1).trim();
 
     if (!text) {
-      return "Kaydetmem için iki noktadan sonra hatırlamamı istediğin bilgiyi yaz.";
+      return "Kaydetmem için hatırlamamı istediğin bilgiyi yaz.";
     }
 
     if (text.length > 300) {
@@ -160,9 +186,7 @@ function localReply(raw) {
     const items = readMemories();
 
     items.push({
-      id: crypto.randomUUID
-        ? crypto.randomUUID()
-        : String(Date.now()),
+      id: createId(),
       text,
       createdAt: new Date().toISOString()
     });
@@ -210,6 +234,8 @@ async function handleMessage(message) {
 
   setStatus("İŞLENİYOR", "İSTEK ANALİZ EDİLİYOR");
 
+  const startedAt = performance.now();
+
   try {
     const local = localReply(text);
     let reply;
@@ -217,25 +243,29 @@ async function handleMessage(message) {
     if (local !== null) {
       reply = local;
     } else if (window.JarvisAI?.isReady()) {
-      const memories = readMemories();
-
       reply = await window.JarvisAI.generateReply(
         text,
-        memories
+        readMemories()
       );
     } else {
       reply = "Önce Yerel AI modelini yüklemelisin.";
     }
 
+    const elapsed = (
+      (performance.now() - startedAt) / 1000
+    ).toFixed(1);
+
     addMessage(reply, "assistant");
     speak(reply);
 
-    setStatus(
-      window.JarvisAI?.isReady() ? "AI HAZIR" : "HAZIR",
-      window.JarvisAI?.isReady()
-        ? "YEREL YAPAY ZEKÂ AKTİF"
-        : "SİSTEM BEKLEMEDE"
-    );
+    if (window.JarvisAI?.isReady()) {
+      setStatus(
+        "AI HAZIR",
+        `${getEngineLabel()} · Son cevap: ${elapsed} sn`
+      );
+    } else {
+      setStatus("HAZIR", "SİSTEM BEKLEMEDE");
+    }
 
   } catch (error) {
     const errorMessage =
@@ -279,7 +309,10 @@ $("clearChat").addEventListener("click", async () => {
 
   try {
     await window.JarvisAI?.resetConversation();
-    showToast("Sohbet ve AI konuşma geçmişi temizlendi. Hafıza korundu.");
+
+    showToast(
+      "Sohbet ve AI konuşma geçmişi temizlendi. Hafıza korundu."
+    );
   } catch {
     showToast("Sohbet ekranı temizlendi.");
   }
@@ -312,9 +345,7 @@ $("memoryForm").addEventListener("submit", event => {
   const items = readMemories();
 
   items.push({
-    id: crypto.randomUUID
-      ? crypto.randomUUID()
-      : String(Date.now()),
+    id: createId(),
     text,
     createdAt: new Date().toISOString()
   });
@@ -387,31 +418,6 @@ $("micButton").addEventListener("click", () => {
   }
 });
 
-async function checkAIHardware() {
-  if (!navigator.gpu) {
-    setStatus("GPU DESTEKLENMİYOR", "YEREL AI TESTİ BAŞARISIZ");
-    showToast("Tarayıcı WebGPU desteği sunmuyor.");
-    return;
-  }
-
-  try {
-    const adapter = await navigator.gpu.requestAdapter();
-
-    if (!adapter) {
-      setStatus("GPU BULUNAMADI", "DONANIM TESTİ BAŞARISIZ");
-      showToast("WebGPU adaptörü bulunamadı.");
-      return;
-    }
-
-    setStatus("GPU HAZIR", "YEREL AI İÇİN DONANIM UYGUN");
-    showToast("WebGPU desteği bulundu.");
-
-  } catch {
-    setStatus("GPU HATASI", "DONANIM TESTİ BAŞARISIZ");
-    showToast("GPU başlatılamadı.");
-  }
-}
-
 renderMemories();
 
 $("loadAIButton").addEventListener("click", async () => {
@@ -424,7 +430,7 @@ $("loadAIButton").addEventListener("click", async () => {
   }
 
   if (window.JarvisAI.isReady()) {
-    progress.textContent = "AI zaten hazır.";
+    updateEngineDisplay();
     return;
   }
 
@@ -439,10 +445,12 @@ $("loadAIButton").addEventListener("click", async () => {
     });
 
     button.textContent = "AI MODELİ HAZIR";
-    progress.textContent = "Yapay zekâ kullanıma hazır.";
 
-    setStatus("AI HAZIR", "YEREL YAPAY ZEKÂ AKTİF");
-    showToast("JARVIS AI hazır.");
+    updateEngineDisplay();
+
+    showToast(
+      `JARVIS hazır. Motor: ${getEngineLabel()}`
+    );
 
   } catch (error) {
     button.disabled = false;
@@ -471,5 +479,7 @@ if (
   !window.isSecureContext &&
   location.hostname !== "localhost"
 ) {
-  showToast("Mikrofon için HTTPS gerekir. GitHub Pages gibi HTTPS barındırma kullan.");
+  showToast(
+    "Mikrofon için HTTPS gerekir. GitHub Pages gibi HTTPS barındırma kullan."
+  );
 }
