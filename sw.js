@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "jarvis-mobile-v9";
+const CACHE_NAME = "jarvis-mobile-v10";
 
 const ASSETS = [
   "./",
@@ -13,47 +13,42 @@ const ASSETS = [
   "./icon-512.png"
 ];
 
-// Uygulamayı önbelleğe al
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(ASSETS);
-    })
+    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS))
   );
 
   self.skipWaiting();
 });
 
-// Eski önbellekleri temizle
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => {
-      return Promise.all(
+    (async () => {
+      const keys = await caches.keys();
+
+      await Promise.all(
         keys
-          .filter((key) =>
+          .filter(key =>
             key.startsWith("jarvis-mobile-") &&
             key !== CACHE_NAME
           )
-          .map((key) => caches.delete(key))
+          .map(key => caches.delete(key))
       );
-    })
-  );
 
-  self.clients.claim();
+      await self.clients.claim();
+    })()
+  );
 });
 
-// Ağ ve önbellek yönetimi
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
 
   if (request.method !== "GET") return;
-
-  // Harici CDN isteklerine müdahale etme
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(request).then(async (cached) => {
+    caches.match(request).then(async cached => {
       if (cached) return cached;
 
       try {
@@ -62,17 +57,15 @@ self.addEventListener("fetch", (event) => {
         if (response.ok) {
           const copy = response.clone();
 
-          caches.open(CACHE_NAME).then((cache) => {
+          caches.open(CACHE_NAME).then(cache => {
             cache.put(request, copy);
           });
         }
 
         return response;
-
       } catch (error) {
         if (request.mode === "navigate") {
           const fallback = await caches.match("./index.html");
-
           if (fallback) return fallback;
         }
 
