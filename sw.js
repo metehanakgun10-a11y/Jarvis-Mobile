@@ -1,5 +1,4 @@
-
-const CACHE = "jarvis-mobile-v7";
+const CACHE_NAME = "jarvis-mobile-v8";
 
 const ASSETS = [
   "./",
