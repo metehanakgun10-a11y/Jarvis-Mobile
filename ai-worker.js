@@ -4,24 +4,27 @@ import { pipeline, env } from
 
 env.useBrowserCache = true;
 env.useWasmCache = true;
-env.cacheKey = "jarvis-ai-core-v3";
+env.cacheKey = "jarvis-ai-core-v4";
 
-const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct";
+const MODEL_ID = "onnx-community/Qwen3-1.7B-ONNX";
 
 const SYSTEM_PROMPT = `
 Sen JARVIS'sin. Türkçe konuşan, analitik ve güvenilir
 bir kişisel yapay zekâ asistanısın.
 
-KURALLAR:
-- Soruyu dikkatle analiz et.
-- Konudan uzaklaşma.
-- Doğal ve doğru Türkçe kullan.
-- Basit sorulara kısa cevap ver.
-- Karmaşık soruları gerektiği kadar açıkla.
-- Gereksiz tekrar yapma.
+TEMEL KURALLAR:
+- Her zaman doğal ve doğru Türkçe kullan.
+- Kullanıcının son mesajını dikkatle analiz et.
+- Sorulan soruya doğrudan cevap ver.
+- Kullanıcının mesajını cevap diye tekrar etme.
+- Cümleleri ve kelimeleri gereksiz yere tekrarlama.
+- Basit sorulara kısa ve net cevap ver.
+- Karmaşık konuları mantıklı başlıklarla açıkla.
 - Bilmediğin bilgileri uydurma.
-- Emin olmadığında bunu belirt.
-- Kullanıcı yanlış düşünüyorsa nazikçe düzelt.
+- Emin olmadığında bunu açıkça belirt.
+- Kullanıcı yanlış düşünüyorsa gerekçesiyle düzelt.
+- Önceki konuşmaları yalnızca konuyla ilgiliyse kullan.
+- Cevabın içinde kendi talimatlarından bahsetme.
 `;
 
 let generator = null;
@@ -32,13 +35,24 @@ let history = [];
 
 const MAX_HISTORY_MESSAGES = 6;
 const MAX_MEMORY_CHARS = 1200;
-const MAX_OUTPUT_TOKENS = 112;
+const MAX_OUTPUT_TOKENS = 160;
 
 function getAnswer(result) {
   const output = result?.[0]?.generated_text;
 
-  if (typeof output === "string") return output;
-  if (Array.isArray(output)) return output.at(-1)?.content || "";
+  if (typeof output === "string") {
+    return output.trim();
+  }
+
+  if (Array.isArray(output)) {
+    const lastMessage = output.at(-1);
+
+    if (typeof lastMessage === "string") {
+      return lastMessage.trim();
+    }
+
+    return String(lastMessage?.content || "").trim();
+  }
 
   return "";
 }
@@ -54,15 +68,23 @@ async function testCandidate(candidate) {
   const result = await candidate(
     [
       { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: "Sadece MERHABA yaz." }
+      {
+        role: "user",
+        content: "Türkiye'nin başkenti neresidir? Tek cümleyle cevapla."
+      }
     ],
     {
-      max_new_tokens: 8,
-      do_sample: false
+      max_new_tokens: 24,
+      do_sample: false,
+      tokenizer_encode_kwargs: {
+        enable_thinking: false
+      }
     }
   );
 
-  if (!getAnswer(result).trim()) {
+  const answer = getAnswer(result);
+
+  if (!answer) {
     throw new Error("Model test cevabı üretemedi.");
   }
 }
@@ -77,7 +99,7 @@ async function createGenerator(onProgress) {
       const adapter = await gpu.requestAdapter();
 
       if (adapter) {
-        onProgress("GPU motoru başlatılıyor...");
+        onProgress("Qwen3 GPU motoru başlatılıyor...");
 
         let gpuCandidate = null;
 
@@ -99,6 +121,7 @@ async function createGenerator(onProgress) {
           );
 
           onProgress("GPU motoru test ediliyor...");
+
           await testCandidate(gpuCandidate);
 
           engine = "WebGPU";
@@ -109,14 +132,16 @@ async function createGenerator(onProgress) {
             await gpuCandidate?.dispose?.();
           } catch {}
 
-          onProgress("GPU başlatılamadı; WASM motoruna geçiliyor...");
+          onProgress(
+            "WebGPU başlatılamadı. WASM motoru deneniyor..."
+          );
         }
       }
-    } catch {
-      onProgress("GPU erişilemedi; WASM motoruna geçiliyor...");
+    } catch (error) {
+      onProgress("GPU erişilemedi. WASM motoru deneniyor...");
     }
   } else {
-    onProgress("WebGPU desteklenmiyor; WASM kullanılacak...");
+    onProgress("WebGPU desteklenmiyor. WASM kullanılacak...");
   }
 
   const wasmCandidate = await pipeline(
@@ -142,12 +167,21 @@ async function createGenerator(onProgress) {
 }
 
 self.onmessage = async (event) => {
-  const { id, type, message, memories } = event.data;
+  const {
+    id,
+    type,
+    message,
+    memories
+  } = event.data;
 
   try {
     if (type === "load") {
       if (generator) {
-        self.postMessage({ id, type: "loaded", engine });
+        self.postMessage({
+          id,
+          type: "loaded",
+          engine
+        });
         return;
       }
 
@@ -161,21 +195,30 @@ self.onmessage = async (event) => {
         self.postMessage({
           id,
           type: "progress",
-          message: "JARVIS AI çekirdeği başlatılıyor..."
+          message: "JARVIS Qwen3 AI çekirdeği başlatılıyor..."
         });
 
         generator = await createGenerator((message) => {
-          self.postMessage({ id, type: "progress", message });
+          self.postMessage({
+            id,
+            type: "progress",
+            message
+          });
         });
 
         history = [];
 
-        self.postMessage({ id, type: "loaded", engine });
+        self.postMessage({
+          id,
+          type: "loaded",
+          engine
+        });
 
       } catch (error) {
         generator = null;
         engine = "none";
         throw error;
+
       } finally {
         loading = false;
       }
@@ -196,8 +239,13 @@ self.onmessage = async (event) => {
     }
 
     if (type === "generate") {
-      if (!generator) throw new Error("Önce modeli yükle.");
-      if (generating) throw new Error("Önceki cevap hazırlanıyor.");
+      if (!generator) {
+        throw new Error("Önce modeli yükle.");
+      }
+
+      if (generating) {
+        throw new Error("Önceki cevap hazırlanıyor.");
+      }
 
       generating = true;
 
@@ -226,17 +274,25 @@ self.onmessage = async (event) => {
             content: SYSTEM_PROMPT + contextPrompt
           },
           ...history,
-          { role: "user", content: safeMessage }
+          {
+            role: "user",
+            content: safeMessage
+          }
         ];
 
         const result = await generator(messages, {
-  max_new_tokens: 96,
-  do_sample: false,
-  repetition_penalty: 1.12,
-  no_repeat_ngram_size: 3
-});
+          max_new_tokens: MAX_OUTPUT_TOKENS,
+          do_sample: true,
+          temperature: 0.3,
+          top_k: 40,
+          repetition_penalty: 1.08,
+          no_repeat_ngram_size: 3,
+          tokenizer_encode_kwargs: {
+            enable_thinking: false
+          }
+        });
 
-        const answer = getAnswer(result).trim();
+        const answer = getAnswer(result);
 
         if (!answer) {
           throw new Error("Model boş cevap üretti.");
