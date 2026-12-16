@@ -230,9 +230,11 @@ self.onmessage = async (event) => {
         ];
 
         const result = await generator(messages, {
-          max_new_tokens: MAX_OUTPUT_TOKENS,
-          do_sample: false
-        });
+  max_new_tokens: 96,
+  do_sample: false,
+  repetition_penalty: 1.12,
+  no_repeat_ngram_size: 3
+});
 
         const answer = getAnswer(result).trim();
 
