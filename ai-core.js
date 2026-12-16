@@ -3,6 +3,7 @@ let worker = null;
 let requestId = 0;
 let loading = false;
 let ready = false;
+let generating = false;
 
 const pending = new Map();
 
@@ -49,12 +50,13 @@ function getWorker() {
     worker = null;
     ready = false;
     loading = false;
+    generating = false;
   };
 
   return worker;
 }
 
-function sendRequest(type, message = "", onProgress = null) {
+function sendRequest(type, payload = {}, onProgress = null) {
   const id = ++requestId;
 
   return new Promise((resolve, reject) => {
@@ -68,7 +70,7 @@ function sendRequest(type, message = "", onProgress = null) {
       getWorker().postMessage({
         id,
         type,
-        message
+        ...payload
       });
     } catch (error) {
       pending.delete(id);
@@ -79,6 +81,7 @@ function sendRequest(type, message = "", onProgress = null) {
 
 async function loadModel(onProgress = () => {}) {
   if (ready) return true;
+
   if (loading) {
     throw new Error("Model zaten yükleniyor.");
   }
@@ -86,24 +89,45 @@ async function loadModel(onProgress = () => {}) {
   loading = true;
 
   try {
-    await sendRequest("load", "", onProgress);
+    await sendRequest("load", {}, onProgress);
     return true;
   } finally {
     loading = false;
   }
 }
 
-async function generateReply(message) {
+async function generateReply(message, memories = []) {
   if (!ready) {
     throw new Error("Önce AI modelini yükle.");
   }
 
-  return await sendRequest("generate", message);
+  if (generating) {
+    throw new Error("Önceki cevap hazırlanıyor.");
+  }
+
+  generating = true;
+
+  try {
+    return await sendRequest("generate", {
+      message,
+      memories
+    });
+  } finally {
+    generating = false;
+  }
+}
+
+function resetConversation() {
+  if (!ready) return Promise.resolve(true);
+
+  return sendRequest("reset");
 }
 
 window.JarvisAI = {
   loadModel,
   generateReply,
+  resetConversation,
   isReady: () => ready,
-  isLoading: () => loading
+  isLoading: () => loading,
+  isGenerating: () => generating
 };
