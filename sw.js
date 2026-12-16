@@ -1,4 +1,5 @@
-const CACHE_NAME = "jarvis-mobile-v8";
+
+const CACHE_NAME = "jarvis-mobile-v9";
 
 const ASSETS = [
   "./",
@@ -12,37 +13,43 @@ const ASSETS = [
   "./icon-512.png"
 ];
 
+// Uygulamayı önbelleğe al
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) => {
+      return cache.addAll(ASSETS);
+    })
   );
 
   self.skipWaiting();
 });
 
+// Eski önbellekleri temizle
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
+    caches.keys().then((keys) => {
+      return Promise.all(
         keys
           .filter((key) =>
-            key.startsWith("jarvis-mobile-") && key !== CACHE
+            key.startsWith("jarvis-mobile-") &&
+            key !== CACHE_NAME
           )
           .map((key) => caches.delete(key))
-      )
-    )
+      );
+    })
   );
 
   self.clients.claim();
 });
 
+// Ağ ve önbellek yönetimi
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
 
   if (request.method !== "GET") return;
 
-  // Harici CDN ve diğer sitelere müdahale etme.
+  // Harici CDN isteklerine müdahale etme
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
@@ -55,7 +62,7 @@ self.addEventListener("fetch", (event) => {
         if (response.ok) {
           const copy = response.clone();
 
-          caches.open(CACHE).then((cache) => {
+          caches.open(CACHE_NAME).then((cache) => {
             cache.put(request, copy);
           });
         }
@@ -64,7 +71,9 @@ self.addEventListener("fetch", (event) => {
 
       } catch (error) {
         if (request.mode === "navigate") {
-          return caches.match("./index.html");
+          const fallback = await caches.match("./index.html");
+
+          if (fallback) return fallback;
         }
 
         throw error;
