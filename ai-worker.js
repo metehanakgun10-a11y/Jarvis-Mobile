@@ -4,18 +4,25 @@ import { pipeline, env } from
 
 env.useBrowserCache = true;
 env.useWasmCache = true;
-env.cacheKey = "jarvis-transformers-v1";
+env.cacheKey = "jarvis-ai-core-v2";
 
 const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct";
 
 const SYSTEM_PROMPT = `
-Sen JARVIS adlı Türkçe kişisel yapay zekâ asistanısın.
-Doğal, akıcı ve anlaşılır Türkçe kullan.
-Sorulara doğrudan cevap ver.
-Gereksiz tekrar yapma.
-Bilmediğin bilgileri uydurma.
-Mantıklı, analitik ve eleştirel ol.
-Önceki konuşmaları dikkate al.
+Sen JARVIS'sin. Türkçe konuşan, analitik ve güvenilir
+bir kişisel yapay zekâ asistanısın.
+
+TEMEL KURALLAR:
+- Kullanıcının mesajını dikkatle analiz et.
+- Önceki konuşmaları ve verilen hafıza bilgilerini dikkate al.
+- Doğal, akıcı ve doğru Türkçe kullan.
+- Sorulara doğrudan cevap ver.
+- Gereksiz uzun açıklamalardan kaçın.
+- Kullanıcı yanlış düşünüyorsa bunu nazikçe belirt.
+- Bilmediğin bilgileri uydurma.
+- Emin olmadığın konularda belirsizliği açıkla.
+- Kullanıcı bir işlem istediğinde adımları sırayla açıkla.
+- Kendini başka bir yapay zekâ veya insan olarak tanıtma.
 `;
 
 let generator = null;
@@ -23,10 +30,16 @@ let loading = false;
 let generating = false;
 let history = [];
 
+const MAX_HISTORY_MESSAGES = 8;
+const MAX_MEMORY_CHARS = 1800;
+const MAX_OUTPUT_TOKENS = 160;
+
 function getAnswer(result) {
   const output = result?.[0]?.generated_text;
 
-  if (typeof output === "string") return output;
+  if (typeof output === "string") {
+    return output;
+  }
 
   if (Array.isArray(output)) {
     return output.at(-1)?.content || "";
@@ -35,8 +48,20 @@ function getAnswer(result) {
   return "";
 }
 
+function cleanText(value, maxLength) {
+  return String(value || "")
+    .replace(/\u0000/g, "")
+    .slice(0, maxLength)
+    .trim();
+}
+
 self.onmessage = async (event) => {
-  const { id, type, message } = event.data;
+  const {
+    id,
+    type,
+    message,
+    memories
+  } = event.data;
 
   try {
     if (type === "load") {
@@ -55,7 +80,7 @@ self.onmessage = async (event) => {
         self.postMessage({
           id,
           type: "progress",
-          message: "CPU/WASM modeli hazırlanıyor..."
+          message: "JARVIS AI çekirdeği başlatılıyor..."
         });
 
         const candidate = await pipeline(
@@ -64,23 +89,17 @@ self.onmessage = async (event) => {
           {
             device: "wasm",
             dtype: "q4",
-            progress_callback: (p) => {
+            progress_callback: (progress) => {
               self.postMessage({
                 id,
                 type: "progress",
-                message: p.file
-                  ? `${p.file}: %${Math.round(p.progress || 0)}`
-                  : "Model dosyaları hazırlanıyor..."
+                message: progress.file
+                  ? `${progress.file}: %${Math.round(progress.progress || 0)}`
+                  : "Model hazırlanıyor..."
               });
             }
           }
         );
-
-        self.postMessage({
-          id,
-          type: "progress",
-          message: "Model test ediliyor..."
-        });
 
         const test = await candidate(
           [
@@ -112,41 +131,71 @@ self.onmessage = async (event) => {
       return;
     }
 
+    if (type === "reset") {
+      history = [];
+      self.postMessage({ id, type: "complete", answer: "Konuşma geçmişi sıfırlandı." });
+      return;
+    }
+
     if (type === "generate") {
       if (!generator) {
         throw new Error("Önce modeli yükle.");
       }
 
       if (generating) {
-        throw new Error("Önceki işlem devam ediyor.");
+        throw new Error("Önceki cevap henüz hazırlanıyor.");
       }
 
       generating = true;
 
       try {
+        const safeMessage = cleanText(message, 1500);
+
+        if (!safeMessage) {
+          throw new Error("Mesaj boş olamaz.");
+        }
+
+        const memoryText = Array.isArray(memories)
+          ? memories
+              .map(item => cleanText(item.text, 300))
+              .filter(Boolean)
+              .join("\n")
+              .slice(0, MAX_MEMORY_CHARS)
+          : "";
+
+        const contextPrompt = memoryText
+          ? `\n\nKULLANICI HAFIZASI:\n${memoryText}\nBu bilgileri yalnızca ilgili olduklarında kullan.`
+          : "";
+
         const messages = [
-          { role: "system", content: SYSTEM_PROMPT },
+          {
+            role: "system",
+            content: SYSTEM_PROMPT + contextPrompt
+          },
           ...history,
-          { role: "user", content: message }
+          {
+            role: "user",
+            content: safeMessage
+          }
         ];
 
         const result = await generator(messages, {
-          max_new_tokens: 128,
+          max_new_tokens: MAX_OUTPUT_TOKENS,
           do_sample: false
         });
 
         const answer = getAnswer(result).trim();
 
         if (!answer) {
-          throw new Error("Model boş cevap verdi.");
+          throw new Error("Model boş cevap üretti.");
         }
 
         history.push(
-          { role: "user", content: message },
+          { role: "user", content: safeMessage },
           { role: "assistant", content: answer }
         );
 
-        history = history.slice(-8);
+        history = history.slice(-MAX_HISTORY_MESSAGES);
 
         self.postMessage({
           id,
