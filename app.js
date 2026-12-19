@@ -37,7 +37,10 @@ function getEngineLabel() {
   const engine = window.JarvisAI?.getEngine?.();
 
   if (engine === "WebGPU") return "GPU (WebGPU)";
-  if (engine === "WASM") return "CPU (WASM)";
+
+  if (engine === "WASM" || engine === "CPU (WASM)") {
+    return "CPU (WASM)";
+  }
 
   return "Motor belirlenmedi";
 }
