@@ -11,7 +11,7 @@ const pending = new Map();
 function getWorker() {
   if (worker) return worker;
 
-  worker = new Worker("./ai-worker.js", {
+  worker = new Worker("./ai-worker.js?v=15", {
     type: "module"
   });
 
@@ -51,6 +51,7 @@ function getWorker() {
     }
 
     pending.clear();
+
     worker = null;
     ready = false;
     loading = false;
@@ -77,6 +78,7 @@ function sendRequest(type, payload = {}, onProgress = null) {
         type,
         ...payload
       });
+
     } catch (error) {
       pending.delete(id);
       reject(error);
@@ -125,7 +127,9 @@ async function generateReply(message, memories = []) {
 }
 
 function resetConversation() {
-  if (!ready) return Promise.resolve(true);
+  if (!ready) {
+    return Promise.resolve(true);
+  }
 
   return sendRequest("reset");
 }
