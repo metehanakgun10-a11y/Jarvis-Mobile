@@ -3,7 +3,11 @@ import { pipeline, env } from
   "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4";
 
 env.useBrowserCache = true;
-env.cacheKey = "jarvis-ai-core-v6";
+env.cacheKey = "jarvis-ai-core-v7";
+
+// WebGPU kapalı. Tek iş parçacıklı CPU/WASM.
+env.backends.onnx.wasm.numThreads = 1;
+env.backends.onnx.wasm.proxy = false;
 
 const MODEL_ID = "onnx-community/Qwen3-0.6B-ONNX";
 
@@ -11,13 +15,11 @@ const SYSTEM_PROMPT = `
 Sen JARVIS'sin. Türkçe konuşan, analitik ve güvenilir
 bir kişisel yapay zekâ asistanısın.
 
-TEMEL KURALLAR:
-- Her zaman doğal ve doğru Türkçe kullan.
+- Doğal ve doğru Türkçe kullan.
 - Sorulan soruya doğrudan cevap ver.
-- Kullanıcının mesajını cevap diye tekrar etme.
 - Gereksiz tekrar yapma.
 - Basit sorulara kısa cevap ver.
-- Karmaşık konuları mantıklı şekilde açıkla.
+- Karmaşık konuları anlaşılır açıkla.
 - Bilmediğin bilgileri uydurma.
 - Emin olmadığında bunu belirt.
 - Kullanıcı yanlış düşünüyorsa gerekçesiyle düzelt.
@@ -30,25 +32,21 @@ let generating = false;
 let engine = "none";
 let history = [];
 
-const MAX_HISTORY_MESSAGES = 6;
-const MAX_MEMORY_CHARS = 1200;
-const MAX_OUTPUT_TOKENS = 128;
+const MAX_HISTORY_MESSAGES = 4;
+const MAX_MEMORY_CHARS = 800;
+const MAX_OUTPUT_TOKENS = 96;
 
 function getAnswer(result) {
   const output = result?.[0]?.generated_text;
 
-  if (typeof output === "string") {
-    return output.trim();
-  }
+  if (typeof output === "string") return output.trim();
 
   if (Array.isArray(output)) {
-    const lastMessage = output.at(-1);
+    const last = output.at(-1);
 
-    if (typeof lastMessage === "string") {
-      return lastMessage.trim();
-    }
+    if (typeof last === "string") return last.trim();
 
-    return String(lastMessage?.content || "").trim();
+    return String(last?.content || "").trim();
   }
 
   return "";
@@ -64,17 +62,14 @@ function cleanText(value, maxLength) {
 async function testCandidate(candidate) {
   const result = await candidate(
     [
-      {
-        role: "system",
-        content: SYSTEM_PROMPT
-      },
+      { role: "system", content: SYSTEM_PROMPT },
       {
         role: "user",
-        content: "Türkiye'nin başkenti neresidir? Tek cümleyle cevapla."
+        content: "Türkiye'nin başkenti neresidir? Kısa cevap ver."
       }
     ],
     {
-      max_new_tokens: 24,
+      max_new_tokens: 20,
       do_sample: false,
       tokenizer_encode_kwargs: {
         enable_thinking: false
@@ -82,31 +77,13 @@ async function testCandidate(candidate) {
     }
   );
 
-  const answer = getAnswer(result);
-
-  if (!answer) {
+  if (!getAnswer(result)) {
     throw new Error("Model test cevabı üretemedi.");
   }
 }
 
 async function createGenerator(onProgress) {
-  const gpu = self.navigator?.gpu;
-
-  if (!gpu) {
-    throw new Error(
-      "WebGPU desteklenmiyor veya tarayıcı tarafından kullanılamıyor."
-    );
-  }
-
-  onProgress("WebGPU adaptörü kontrol ediliyor...");
-
-  const adapter = await gpu.requestAdapter();
-
-  if (!adapter) {
-    throw new Error("WebGPU adaptörü bulunamadı.");
-  }
-
-  onProgress("Qwen3 0.6B GPU motoru başlatılıyor...");
+  onProgress("CPU/WASM motoru hazırlanıyor...");
 
   let candidate = null;
 
@@ -115,28 +92,28 @@ async function createGenerator(onProgress) {
       "text-generation",
       MODEL_ID,
       {
-        device: "webgpu",
-        dtype: "q4f16",
+        device: "wasm",
+        dtype: "q4",
 
         progress_callback: (progress) => {
           if (progress.file) {
             const percent = Math.round(progress.progress || 0);
 
             onProgress(
-              `GPU · ${progress.file}: %${percent}`
+              `CPU/WASM · ${progress.file}: %${percent}`
             );
           } else {
-            onProgress("GPU modeli hazırlanıyor...");
+            onProgress("CPU/WASM modeli hazırlanıyor...");
           }
         }
       }
     );
 
-    onProgress("GPU motoru test ediliyor...");
+    onProgress("CPU modeli kısa testten geçiriliyor...");
 
     await testCandidate(candidate);
 
-    engine = "WebGPU";
+    engine = "CPU (WASM)";
 
     return candidate;
 
@@ -146,7 +123,7 @@ async function createGenerator(onProgress) {
     } catch {}
 
     throw new Error(
-      "WebGPU yükleme hatası: " +
+      "CPU/WASM yükleme hatası: " +
       (error?.message || String(error))
     );
   }
@@ -182,7 +159,7 @@ self.onmessage = async (event) => {
         self.postMessage({
           id,
           type: "progress",
-          message: "JARVIS Qwen3 AI çekirdeği başlatılıyor..."
+          message: "JARVIS CPU çekirdeği başlatılıyor..."
         });
 
         generator = await createGenerator((message) => {
@@ -237,7 +214,7 @@ self.onmessage = async (event) => {
       generating = true;
 
       try {
-        const safeMessage = cleanText(message, 1200);
+        const safeMessage = cleanText(message, 1000);
 
         if (!safeMessage) {
           throw new Error("Mesaj boş olamaz.");
@@ -245,20 +222,22 @@ self.onmessage = async (event) => {
 
         const memoryText = Array.isArray(memories)
           ? memories
-              .map((item) => cleanText(item.text, 250))
+              .map((item) => cleanText(item.text, 200))
               .filter(Boolean)
               .join("\n")
               .slice(0, MAX_MEMORY_CHARS)
           : "";
 
-        const contextPrompt = memoryText
-          ? `\n\nKULLANICI HAFIZASI:\n${memoryText}\nYalnızca ilgili olduğunda kullan.`
+        const memoryPrompt = memoryText
+          ? "\n\nKULLANICI HAFIZASI:\n" +
+            memoryText +
+            "\nYalnızca ilgili olduğunda kullan."
           : "";
 
         const messages = [
           {
             role: "system",
-            content: SYSTEM_PROMPT + contextPrompt
+            content: SYSTEM_PROMPT + memoryPrompt
           },
           ...history,
           {
