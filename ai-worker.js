@@ -3,9 +3,9 @@ import { pipeline, env } from
   "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4";
 
 env.useBrowserCache = true;
-env.cacheKey = "jarvis-ai-core-v5";
+env.cacheKey = "jarvis-ai-core-v6";
 
-const MODEL_ID = "onnx-community/Qwen3-1.7B-ONNX";
+const MODEL_ID = "onnx-community/Qwen3-0.6B-ONNX";
 
 const SYSTEM_PROMPT = `
 Sen JARVIS'sin. Türkçe konuşan, analitik ve güvenilir
@@ -64,7 +64,10 @@ function cleanText(value, maxLength) {
 async function testCandidate(candidate) {
   const result = await candidate(
     [
-      { role: "system", content: SYSTEM_PROMPT },
+      {
+        role: "system",
+        content: SYSTEM_PROMPT
+      },
       {
         role: "user",
         content: "Türkiye'nin başkenti neresidir? Tek cümleyle cevapla."
@@ -103,12 +106,12 @@ async function createGenerator(onProgress) {
     throw new Error("WebGPU adaptörü bulunamadı.");
   }
 
-  onProgress("Qwen3 GPU motoru başlatılıyor...");
+  onProgress("Qwen3 0.6B GPU motoru başlatılıyor...");
 
-  let gpuCandidate = null;
+  let candidate = null;
 
   try {
-    gpuCandidate = await pipeline(
+    candidate = await pipeline(
       "text-generation",
       MODEL_ID,
       {
@@ -117,9 +120,7 @@ async function createGenerator(onProgress) {
 
         progress_callback: (progress) => {
           if (progress.file) {
-            const percent = Math.round(
-              progress.progress || 0
-            );
+            const percent = Math.round(progress.progress || 0);
 
             onProgress(
               `GPU · ${progress.file}: %${percent}`
@@ -133,15 +134,15 @@ async function createGenerator(onProgress) {
 
     onProgress("GPU motoru test ediliyor...");
 
-    await testCandidate(gpuCandidate);
+    await testCandidate(candidate);
 
     engine = "WebGPU";
 
-    return gpuCandidate;
+    return candidate;
 
   } catch (error) {
     try {
-      await gpuCandidate?.dispose?.();
+      await candidate?.dispose?.();
     } catch {}
 
     throw new Error(
@@ -244,7 +245,7 @@ self.onmessage = async (event) => {
 
         const memoryText = Array.isArray(memories)
           ? memories
-              .map(item => cleanText(item.text, 250))
+              .map((item) => cleanText(item.text, 250))
               .filter(Boolean)
               .join("\n")
               .slice(0, MAX_MEMORY_CHARS)
@@ -284,8 +285,14 @@ self.onmessage = async (event) => {
         }
 
         history.push(
-          { role: "user", content: safeMessage },
-          { role: "assistant", content: answer }
+          {
+            role: "user",
+            content: safeMessage
+          },
+          {
+            role: "assistant",
+            content: answer
+          }
         );
 
         history = history.slice(-MAX_HISTORY_MESSAGES);
@@ -305,7 +312,7 @@ self.onmessage = async (event) => {
     self.postMessage({
       id,
       type: "error",
-      message: error.message || "Bilinmeyen AI hatası"
+      message: error?.message || "Bilinmeyen AI hatası"
     });
   }
 };
