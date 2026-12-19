@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "jarvis-mobile-v13";
+const CACHE_NAME = "jarvis-mobile-v14";
 
 const ASSETS = [
   "./",
@@ -22,22 +22,20 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    (async () => {
-      const keys = await caches.keys();
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
 
-      await Promise.all(
-        keys
-          .filter(key =>
-            key.startsWith("jarvis-mobile-") &&
-            key !== CACHE_NAME
-          )
-          .map(key => caches.delete(key))
-      );
+    await Promise.all(
+      keys
+        .filter(key =>
+          key.startsWith("jarvis-mobile-") &&
+          key !== CACHE_NAME
+        )
+        .map(key => caches.delete(key))
+    );
 
-      await self.clients.claim();
-    })()
-  );
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener("fetch", (event) => {
@@ -63,9 +61,11 @@ self.addEventListener("fetch", (event) => {
         }
 
         return response;
+
       } catch (error) {
         if (request.mode === "navigate") {
           const fallback = await caches.match("./index.html");
+
           if (fallback) return fallback;
         }
 
