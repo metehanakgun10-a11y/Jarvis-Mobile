@@ -127,18 +127,22 @@ async function createGenerator(onProgress) {
           engine = "WebGPU";
           return gpuCandidate;
 
-        } catch (error) {
-          try {
-            await gpuCandidate?.dispose?.();
-          } catch {}
+      } catch (error) {
+  try {
+    await gpuCandidate?.dispose?.();
+  } catch {}
 
-          onProgress(
-            "WebGPU başlatılamadı. WASM motoru deneniyor..."
-          );
+  throw new Error(
+    "WebGPU hatası: " +
+    (error?.message || String(error))
+  );
         }
-      }
     } catch (error) {
-      onProgress("GPU erişilemedi. WASM motoru deneniyor...");
+  throw new Error(
+    "GPU erişim hatası: " +
+    (error?.message || String(error))
+  );
+    }
     }
   } else {
     onProgress("WebGPU desteklenmiyor. WASM kullanılacak...");
