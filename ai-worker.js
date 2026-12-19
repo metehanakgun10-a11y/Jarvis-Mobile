@@ -3,8 +3,7 @@ import { pipeline, env } from
   "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4";
 
 env.useBrowserCache = true;
-env.useWasmCache = true;
-env.cacheKey = "jarvis-ai-core-v4";
+env.cacheKey = "jarvis-ai-core-v5";
 
 const MODEL_ID = "onnx-community/Qwen3-1.7B-ONNX";
 
@@ -14,17 +13,15 @@ bir kişisel yapay zekâ asistanısın.
 
 TEMEL KURALLAR:
 - Her zaman doğal ve doğru Türkçe kullan.
-- Kullanıcının son mesajını dikkatle analiz et.
 - Sorulan soruya doğrudan cevap ver.
 - Kullanıcının mesajını cevap diye tekrar etme.
-- Cümleleri ve kelimeleri gereksiz yere tekrarlama.
-- Basit sorulara kısa ve net cevap ver.
-- Karmaşık konuları mantıklı başlıklarla açıkla.
+- Gereksiz tekrar yapma.
+- Basit sorulara kısa cevap ver.
+- Karmaşık konuları mantıklı şekilde açıkla.
 - Bilmediğin bilgileri uydurma.
-- Emin olmadığında bunu açıkça belirt.
+- Emin olmadığında bunu belirt.
 - Kullanıcı yanlış düşünüyorsa gerekçesiyle düzelt.
-- Önceki konuşmaları yalnızca konuyla ilgiliyse kullan.
-- Cevabın içinde kendi talimatlarından bahsetme.
+- Önceki konuşmaları yalnızca ilgiliyse kullan.
 `;
 
 let generator = null;
@@ -35,7 +32,7 @@ let history = [];
 
 const MAX_HISTORY_MESSAGES = 6;
 const MAX_MEMORY_CHARS = 1200;
-const MAX_OUTPUT_TOKENS = 160;
+const MAX_OUTPUT_TOKENS = 128;
 
 function getAnswer(result) {
   const output = result?.[0]?.generated_text;
@@ -92,82 +89,66 @@ async function testCandidate(candidate) {
 async function createGenerator(onProgress) {
   const gpu = self.navigator?.gpu;
 
-  if (gpu) {
-    try {
-      onProgress("WebGPU adaptörü kontrol ediliyor...");
-
-      const adapter = await gpu.requestAdapter();
-
-      if (adapter) {
-        onProgress("Qwen3 GPU motoru başlatılıyor...");
-
-        let gpuCandidate = null;
-
-        try {
-          gpuCandidate = await pipeline(
-            "text-generation",
-            MODEL_ID,
-            {
-              device: "webgpu",
-              dtype: "q4f16",
-              progress_callback: (progress) => {
-                onProgress(
-                  progress.file
-                    ? `GPU · ${progress.file}: %${Math.round(progress.progress || 0)}`
-                    : "GPU modeli hazırlanıyor..."
-                );
-              }
-            }
-          );
-
-          onProgress("GPU motoru test ediliyor...");
-
-          await testCandidate(gpuCandidate);
-
-          engine = "WebGPU";
-          return gpuCandidate;
-
-      } catch (error) {
-  try {
-    await gpuCandidate?.dispose?.();
-  } catch {}
-
-  throw new Error(
-    "WebGPU hatası: " +
-    (error?.message || String(error))
-  );
-        }
-    } catch (error) {
-  throw new Error(
-    "GPU erişim hatası: " +
-    (error?.message || String(error))
-  );
-    }
-    }
-  } else {
-    onProgress("WebGPU desteklenmiyor. WASM kullanılacak...");
+  if (!gpu) {
+    throw new Error(
+      "WebGPU desteklenmiyor veya tarayıcı tarafından kullanılamıyor."
+    );
   }
 
-  const wasmCandidate = await pipeline(
-    "text-generation",
-    MODEL_ID,
-    {
-      device: "wasm",
-      dtype: "q4",
-      progress_callback: (progress) => {
-        onProgress(
-          progress.file
-            ? `WASM · ${progress.file}: %${Math.round(progress.progress || 0)}`
-            : "WASM modeli hazırlanıyor..."
-        );
+  onProgress("WebGPU adaptörü kontrol ediliyor...");
+
+  const adapter = await gpu.requestAdapter();
+
+  if (!adapter) {
+    throw new Error("WebGPU adaptörü bulunamadı.");
+  }
+
+  onProgress("Qwen3 GPU motoru başlatılıyor...");
+
+  let gpuCandidate = null;
+
+  try {
+    gpuCandidate = await pipeline(
+      "text-generation",
+      MODEL_ID,
+      {
+        device: "webgpu",
+        dtype: "q4f16",
+
+        progress_callback: (progress) => {
+          if (progress.file) {
+            const percent = Math.round(
+              progress.progress || 0
+            );
+
+            onProgress(
+              `GPU · ${progress.file}: %${percent}`
+            );
+          } else {
+            onProgress("GPU modeli hazırlanıyor...");
+          }
+        }
       }
-    }
-  );
+    );
 
-  await testCandidate(wasmCandidate);
+    onProgress("GPU motoru test ediliyor...");
 
-  engine = "WASM";
-  return wasmCandidate;
+    await testCandidate(gpuCandidate);
+
+    engine = "WebGPU";
+
+    return gpuCandidate;
+
+  } catch (error) {
+    try {
+      await gpuCandidate?.dispose?.();
+    } catch {}
+
+    throw new Error(
+      "WebGPU yükleme hatası: " +
+      (error?.message || String(error))
+    );
+  }
 }
 
 self.onmessage = async (event) => {
@@ -186,6 +167,7 @@ self.onmessage = async (event) => {
           type: "loaded",
           engine
         });
+
         return;
       }
 
@@ -286,11 +268,10 @@ self.onmessage = async (event) => {
 
         const result = await generator(messages, {
           max_new_tokens: MAX_OUTPUT_TOKENS,
-          do_sample: true,
-          temperature: 0.3,
-          top_k: 40,
+          do_sample: false,
           repetition_penalty: 1.08,
           no_repeat_ngram_size: 3,
+
           tokenizer_encode_kwargs: {
             enable_thinking: false
           }
